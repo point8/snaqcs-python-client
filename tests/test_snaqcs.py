@@ -984,7 +984,7 @@ def test_download_checkpoint_roundtrips_through_tree_io():
     c = SnaqcsClient(api_key="snaqcs_x")
     cp = {"format_version": 1, "n_shots": 100,
           "tree": {"n_parts": 1, "root": 0, "c_proto_node": [0], "c_n": [0],
-                   "c_residual_t": [0], "c_invariant": [0], "c_child_offset": [0, 0],
+                   "c_child_offset": [0, 0],
                    "c_child_w": [], "c_child_id": [], "w_w": [], "w_n": [],
                    "w_n_fail": [], "w_n_success": [], "w_n_trunc": [],
                    "w_child_offset": [], "w_child_proto": [], "w_child_id": []}}
