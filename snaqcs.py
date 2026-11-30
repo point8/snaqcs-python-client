@@ -579,8 +579,7 @@ class SnaqcsClient:
         ``client.jobs.submit_protocol_subset_sampler`` instead.
 
         susa_config keys: max_weight (int), L_max (int), eta_max (float),
-                          n_max (int, optional), backend (str, optional).
-                          shots_per_task is deprecated and ignored by the server.
+                          n_max (int, optional).
         Returns a superset of the direct_sampler response with extra DSS fields:
         p_logical, p_lower, p_upper, sigma_L, sigma_U, delta, eta.
 
@@ -1146,8 +1145,7 @@ class Jobs:
         ``request`` is the body ``sample_protocol_subset()`` builds: ``{"config":
         ..., "noise_config": ..., "num_samples": ..., "seed": ..., "susa_config":
         {...}}``.
-        ``susa_config`` requires at minimum ``max_weight`` and ``L_max``
-        (``shots_per_task`` is deprecated and ignored by the server).
+        ``susa_config`` requires at minimum ``max_weight`` and ``L_max``.
 
         ``save_checkpoint`` stores the final EventTree for later resume/inspection.
         ``resume_from_job_id`` warm-starts from a prior completed+checkpointed job.

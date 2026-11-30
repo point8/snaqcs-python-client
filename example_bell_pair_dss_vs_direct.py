@@ -55,7 +55,6 @@ def main():
         "seed": 1,
         "susa_config": {
             "max_weight": 1, 
-            "shots_per_task": 1,
             "L_max": 1,
             "eta_max": 2e-3,
             "k_batch": 200,

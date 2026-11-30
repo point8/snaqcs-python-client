@@ -848,7 +848,7 @@ def test_sampler_job_stream_drops_mid_stream_then_falls_back_to_polling():
 
 def test_submit_protocol_subset_sampler_posts_kind_and_request_default_no_resume():
     c = SnaqcsClient(api_key="snaqcs_x")
-    request = {"config": {}, "num_samples": 100, "susa_config": {"max_weight": 2, "shots_per_task": 50}}
+    request = {"config": {}, "num_samples": 100, "susa_config": {"max_weight": 2}}
     with patch.object(c._transport._session, "post", return_value=_mock_resp({"job_id": "sub-1"})) as mock_post, \
          patch.object(c._transport._session, "get", return_value=_mock_resp(_job_snapshot())) as mock_get:
         job = c.jobs.submit_protocol_subset_sampler(request)
@@ -908,7 +908,7 @@ def test_resume_merges_overrides_and_defaults_save_from_source():
     snap = _job_snapshot(
         status="completed",
         request={"config": {}, "num_samples": 100,
-                 "susa_config": {"max_weight": 2, "shots_per_task": 50}},
+                 "susa_config": {"max_weight": 2}},
         save_checkpoint=True, has_checkpoint=True, checkpoint_bytes=1234,
     )
     job = SamplerJob(c, snap)
@@ -945,7 +945,7 @@ def test_resume_partial_susa_config_merges_one_level():
     snap = _job_snapshot(
         status="completed",
         request={"config": {}, "num_samples": 100,
-                 "susa_config": {"max_weight": 2, "shots_per_task": 50}},
+                 "susa_config": {"max_weight": 2}},
         save_checkpoint=False, has_checkpoint=True,
     )
     job = SamplerJob(c, snap)
@@ -953,7 +953,7 @@ def test_resume_partial_susa_config_merges_one_level():
          patch.object(c._transport._session, "get", return_value=_mock_resp(_job_snapshot())):
         job.resume(susa_config={"eta_max": 1e-4})
     sc = mock_post.call_args[1]["json"]["request"]["susa_config"]
-    assert sc == {"max_weight": 2, "shots_per_task": 50, "eta_max": 1e-4}
+    assert sc == {"max_weight": 2, "eta_max": 1e-4}
 
 
 def test_download_checkpoint_returns_unpacked_dict():
