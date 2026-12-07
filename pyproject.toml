@@ -1,6 +1,6 @@
 [project]
 name = "snaqcs-python-client"
-version = "0.3.6"
+version = "0.3.7"
 description = "Python client for the SNAQCS quantum error correction API"
 readme = "README.md"
 authors = [

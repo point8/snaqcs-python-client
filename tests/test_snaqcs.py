@@ -1083,3 +1083,71 @@ def test_sample_sends_backend_only_when_set():
         assert "backend" not in mock_post.call_args[1]["json"]
         c.sample(circuit={"qubits": 1, "layers": []}, check_functions={"a": "m0"}, backend="clifft")
         assert mock_post.call_args[1]["json"]["backend"] == "clifft"
+
+
+# ── t_ft proof ────────────────────────────────────────────────────────────────
+
+
+def test_prove_ft_posts_inline_body_and_omits_unset():
+    c = SnaqcsClient(api_key="snaqcs_x")
+    config = {"circuits": {}, "edges": []}
+    noise = {"p1": 0.001}
+    with patch.object(c._transport._session, "post", return_value=_mock_resp({"proven_t": 2})) as mock_post:
+        out = c.prove_ft(config, noise_config=noise, t_useful=3)
+    assert out == {"proven_t": 2}
+    assert mock_post.call_args[0][0].endswith("/api/v1/analysis/protocol/ft_proof")
+    assert mock_post.call_args[1]["json"] == {"config": config, "noise_config": noise, "t_useful": 3}
+
+
+def test_prove_ft_sends_library_refs_budget_and_candidates():
+    c = SnaqcsClient(api_key="snaqcs_x")
+    proto = {"asset_type": "protocol", "asset_id": 3}
+    noise = {"asset_type": "noise", "asset_id": 7, "version": 2}
+    cand = [[{"circuit_name": "mem", "fault": {"location": 1, "qubit": 0, "pauli": "X"}}]]
+    with patch.object(c._transport._session, "post", return_value=_mock_resp({})) as mock_post:
+        c.prove_ft(protocol_ref=proto, noise_ref=noise, max_seconds=30, candidates=cand)
+    assert mock_post.call_args[1]["json"] == {
+        "refs": {"protocol": proto, "noise": noise},
+        "max_seconds": 30,
+        "candidates": cand,
+    }
+
+
+def test_prove_ft_waits_past_the_proof_budget():
+    """A proof that runs to its budget returns after it; the HTTP timeout must not cut
+    off exactly the result (stop budget) that says how far the proof got."""
+    c = SnaqcsClient(api_key="snaqcs_x", timeout=60.0)
+    with patch.object(c._transport._session, "post", return_value=_mock_resp({})) as mock_post:
+        c.prove_ft({"circuits": {}})
+        assert mock_post.call_args[1]["timeout"] >= 60 + 30
+        c.prove_ft({"circuits": {}}, max_seconds=45)
+        assert mock_post.call_args[1]["timeout"] >= 45 + 30
+
+
+def test_prove_ft_rejects_two_protocol_sources():
+    c = SnaqcsClient(api_key="snaqcs_x")
+    with patch.object(c._transport._session, "post") as mock_post:
+        with pytest.raises(ValueError):
+            c.prove_ft({"circuits": {}}, protocol_ref={"asset_id": 1})
+        with pytest.raises(ValueError):
+            c.prove_ft()
+    mock_post.assert_not_called()
+
+
+def test_prove_ft_rejects_two_noise_sources():
+    c = SnaqcsClient(api_key="snaqcs_x")
+    with patch.object(c._transport._session, "post") as mock_post:
+        with pytest.raises(ValueError):
+            c.prove_ft({"circuits": {}}, noise_config={"p1": 0.1}, noise_ref={"asset_id": 2})
+    mock_post.assert_not_called()
+
+
+def test_submit_protocol_ft_proof_posts_kind_and_request():
+    c = SnaqcsClient(api_key="snaqcs_x")
+    request = {"config": {"circuits": {}}, "noise_config": {"p1": 0.001}, "max_seconds": 600}
+    with patch.object(c._transport._session, "post", return_value=_mock_resp({"job_id": "fp-1"})) as mock_post, \
+         patch.object(c._transport._session, "get", return_value=_mock_resp(_job_snapshot())) as mock_get:
+        job = c.jobs.submit_protocol_ft_proof(request)
+    assert mock_post.call_args[1]["json"] == {"kind": "protocol_ft_proof", "request": request}
+    assert mock_get.call_args[0][0].endswith("/api/v1/sampling/jobs/fp-1")
+    assert isinstance(job, SamplerJob)

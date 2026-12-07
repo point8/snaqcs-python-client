@@ -520,6 +520,65 @@ class SnaqcsClient:
             body["rounds"] = rounds
         return self._post("/api/v1/sampling/circuit/detector_decoding", body)
 
+    def prove_ft(
+        self,
+        config: Optional[dict] = None,
+        *,
+        protocol_ref: Optional[dict] = None,
+        noise_config: Optional[dict] = None,
+        noise_ref: Optional[dict] = None,
+        t_useful: Optional[int] = None,
+        max_seconds: Optional[float] = None,
+        candidates: Optional[list] = None,
+    ) -> dict:
+        """Prove how far t_ft holds for a protocol: the largest t for which no fault
+        configuration of weight <= t fails, with no sampling.
+
+        Give exactly one protocol form: ``config`` inline, or ``protocol_ref`` (a library
+        reference). Give at most one noise form: ``noise_config`` inline, or ``noise_ref``.
+        References are sent as ``refs: {"protocol": ..., "noise": ...}``. Breaking either
+        rule raises ``ValueError``.
+
+        ``t_useful`` stops the search once that t is proven; ``max_seconds`` is the time
+        budget (server default 60). ``candidates`` are failing configurations found
+        elsewhere, checked for an exact upper bound.
+
+        The result has ``proven_t``, ``stop`` (refuted, upper_bound, saturated,
+        useful_limit, budget, undecided), ``exact``, ``engine`` and, for refuted and
+        upper_bound, the failing ``witness``. This call is synchronous and the server
+        refuses ``max_seconds`` above 60 with a 400; longer proofs go through
+        ``jobs.submit_protocol_ft_proof``, which takes the same body.
+        """
+        if (config is None) == (protocol_ref is None):
+            raise ValueError("pass exactly one of config or protocol_ref")
+        if noise_config is not None and noise_ref is not None:
+            raise ValueError("pass either noise_config or noise_ref, not both")
+        body: dict = {}
+        refs: dict = {}
+        if config is not None:
+            body["config"] = config
+        else:
+            refs["protocol"] = protocol_ref
+        if noise_config is not None:
+            body["noise_config"] = noise_config
+        if noise_ref is not None:
+            refs["noise"] = noise_ref
+        if refs:
+            body["refs"] = refs
+        if t_useful is not None:
+            body["t_useful"] = t_useful
+        if max_seconds is not None:
+            body["max_seconds"] = max_seconds
+        if candidates is not None:
+            body["candidates"] = candidates
+        # A proof that runs to its budget answers after it (the census can overrun by a
+        # poll interval): wait past it, or the timeout cuts off the stop="budget" result.
+        budget = 60.0 if max_seconds is None else float(max_seconds)
+        timeout = max(self._transport.timeout, budget + 60.0)
+        return self._transport.send_json(
+            "POST", "/api/v1/analysis/protocol/ft_proof", json=body, timeout=timeout
+        )
+
     def sample_protocol(
         self,
         config: dict,
@@ -1114,6 +1173,21 @@ class Jobs:
         data = self._client._post(
             "/api/v1/sampling/jobs",
             {"kind": "circuit_detector_decoding", "request": request},
+        )
+        return self.get(data["job_id"])
+
+    def submit_protocol_ft_proof(self, request: dict) -> SamplerJob:
+        """Submit a t_ft proof job (kind ``protocol_ft_proof``).
+
+        ``request`` is the body ``prove_ft()`` posts to
+        ``/api/v1/analysis/protocol/ft_proof``: ``config`` or ``refs.protocol``,
+        ``noise_config`` or ``refs.noise``, ``t_useful``, ``max_seconds`` (up to 3600)
+        and ``candidates``. Use it for proofs longer than the synchronous call allows.
+        ``job.wait().result`` is the same dict ``prove_ft()`` returns.
+        """
+        data = self._client._post(
+            "/api/v1/sampling/jobs",
+            {"kind": "protocol_ft_proof", "request": request},
         )
         return self.get(data["job_id"])
 

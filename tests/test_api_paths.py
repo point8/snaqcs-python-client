@@ -20,6 +20,7 @@ SERVER_PATHS = {
     "/api/v1/analysis/circuit/propagate",
     "/api/v1/analysis/circuit/propagate_multi",
     "/api/v1/analysis/circuit/valid_fault_ticks",
+    "/api/v1/analysis/protocol/ft_proof",
     "/api/v1/analysis/protocol/hydrate",
     "/api/v1/analysis/protocol/propagate",
     "/api/v1/analysis/protocol/replay",

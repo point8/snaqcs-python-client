@@ -85,6 +85,37 @@ the `seed` it used, so a run can be replayed.
 This is direct Monte Carlo (at most 1e6 shots), so p_L below about 1e-5 is out
 of reach here; for low p use the subset sampler (SUSA).
 
+## Proving t_ft
+
+`client.prove_ft(...)` proves how far a protocol is fault tolerant: the largest t
+for which no fault configuration of weight <= t fails. It runs no samples.
+
+```python
+proto = {"asset_type": "protocol", "asset_id": 12}             # a library protocol
+noise = {"asset_type": "noise", "asset_id": 3, "version": 1}  # a library noise model
+r = client.prove_ft(protocol_ref=proto, noise_ref=noise, t_useful=5)
+r["proven_t"], r["stop"], r["exact"]
+# (3, 'refuted', True)   t_ft = 3 exactly; r["witness"] is a failing weight-4 configuration
+```
+
+`stop` says why the search ended:
+- `refuted` or `upper_bound`: a failing configuration of weight `proven_t + 1` was
+  found (`witness`). `proven_t` is exact.
+- `saturated`: no weight can fail.
+- `useful_limit`: `t_useful` was reached. `proven_t` is a lower bound.
+- `budget`: `max_seconds` ran out. `proven_t` is a lower bound.
+- `undecided`: a cap was hit, or a configuration could not be judged (`reason`).
+
+The call is synchronous and allows at most 60 s (the server default). Longer proofs
+run as a job with the same body:
+
+```python
+job = client.jobs.submit_protocol_ft_proof(
+    {"refs": {"protocol": proto, "noise": noise}, "max_seconds": 1800}
+)
+job.wait().result["proven_t"]
+```
+
 ## Development
 
 ```bash
