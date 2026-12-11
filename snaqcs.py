@@ -598,6 +598,9 @@ class SnaqcsClient:
         (an invalid protocol, an engine refusal). For long runs, use
         ``client.jobs.submit_protocol_direct_sampler`` and keep the job handle.
 
+        ``config`` says what counts as a logical failure: a protocol with a code
+        sets ``terminal_verdict`` (see the README), or the run is refused.
+
         ``capture_failures`` records the faults and per-visit outcomes of failing
         shots as ``failure_records``, each replayable via :meth:`replay`. Off by
         default because it costs work on every shot. ``capture_cap`` bounds how

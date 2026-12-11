@@ -1058,21 +1058,27 @@ def test_sample_protocol_subset_submits_a_subset_job_and_returns_its_result():
 
 def test_sample_protocol_raises_when_the_job_fails():
     c = SnaqcsClient(api_key="snaqcs_x")
-    failed = _mock_resp(_job_snapshot(status="failed", error={"message": "does not prepare |0>_L"}))
+    refusal = "does not say what counts as a logical failure. Declare terminal_verdict"
+    failed = _mock_resp(_job_snapshot(status="failed", error={"message": refusal}))
     with patch.object(c._transport._session, "post", return_value=_mock_resp({"job_id": "abc"})), \
          patch.object(c._transport._session, "get", return_value=failed):
-        with pytest.raises(JobFailedError, match="does not prepare"):
+        with pytest.raises(JobFailedError, match="terminal_verdict"):
             c.sample_protocol(config={"circuits": {}, "edges": []})
 
 
-def test_sample_protocol_passes_target_state_through():
-    """PH-01 Fix M: the declared target rides in the config, untouched."""
+def test_sample_protocol_passes_the_declared_failure_through():
+    """terminal_verdict and target_state ride in the config, untouched: the user
+    defines the logical failure, the client adds nothing."""
     c = SnaqcsClient(api_key="snaqcs_x")
-    config = {"circuits": {}, "edges": [], "target_state": ["+X0"]}
+    config = {
+        "circuits": {}, "edges": [], "terminal_verdict": "target_state", "target_state": ["+X0"],
+    }
     with patch.object(c._transport._session, "post", return_value=_mock_resp({"job_id": "abc"})) as mock_post, \
          patch.object(c._transport._session, "get", return_value=_completed("protocol_direct_sampler", {"num_samples": 1})):
         c.sample_protocol(config=config, num_samples=1)
-    assert mock_post.call_args[1]["json"]["request"]["config"]["target_state"] == ["+X0"]
+    sent = mock_post.call_args[1]["json"]["request"]["config"]
+    assert sent["terminal_verdict"] == "target_state"
+    assert sent["target_state"] == ["+X0"]
 
 
 def test_sample_sends_backend_only_when_set():

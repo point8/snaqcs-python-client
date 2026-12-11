@@ -41,22 +41,41 @@ without a key — the dev server runs with authentication disabled. `client =
 SnaqcsClient()` will default to `http://localhost:6090` when no `SNAQCS_API_URL` is
 set.
 
+## Declaring what counts as a logical failure
+
+You define the logical failure; the server never guesses it. A protocol config
+that sets a code (`code_config` or `decoder_config`) must say, in
+`terminal_verdict`, what makes a shot fail when it ends:
+
+| `terminal_verdict` | A shot fails when | Needs | Backends |
+|---|---|---|---|
+| `"target_state"` | the declared `target_state` is flipped | a code and `target_state` | all |
+| `"any_logical"` | the residual is not correctable, X and Z alike, whatever state was prepared | a code, no `target_state` | numpy, stim |
+| `"any_residual"` | any non-identity residual is left on `data_qubits` | `data_qubits`, no code | numpy, stim |
+| unset | only the protocol's fail nodes decide | no code | all |
+
+A protocol with a code and no `terminal_verdict` is refused (HTTP 422, or a
+failed job), and so is a question the backend cannot answer. A code that only
+`correct()` / `logical_failure()` in checks should use goes in `check_code`; those
+builtins read `check_code` only, and `logical_failure()` judges `target_state`.
+
 ## Declaring the target state
 
-A protocol judged by a decoder says which logical state it prepares in
-`target_state`, part of the protocol config. Each entry is a signed logical of
-the code: `Z<i>` is `logical_z[i]`, `X<i>` is `logical_x[i]`.
+With `terminal_verdict="target_state"`, the protocol says which logical state it
+prepares in `target_state`. Each entry is a signed logical of the code: `Z<i>` is
+`logical_z[i]`, `X<i>` is `logical_x[i]`. There is no default: an unset
+`target_state` never means |0>_L.
 
 | State | `target_state` |
 |---|---|
-| \|0>_L | unset (the default), or `["+Z0"]` |
+| \|0>_L | `["+Z0"]` |
 | \|1>_L | `["-Z0"]` |
 | \|+>_L | `["+X0"]` |
 | \|->_L | `["-X0"]` |
 | logical Bell pair, ZZ parity | `["+Z0Z1"]` |
 
 ```python
-config = {**protocol, "target_state": ["+X0"]}
+config = {**protocol, "terminal_verdict": "target_state", "target_state": ["+X0"]}
 result = client.sample_protocol(config=config, noise_config=noise, num_samples=10_000)
 result["verdict_target"]
 # {'target_state': ['+X0'], 'readout_basis': 'X', 'error_sector_judged': 'Z'}
