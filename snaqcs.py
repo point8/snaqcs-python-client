@@ -1,6 +1,7 @@
 """SNAQCS Python client — single entry point for all API operations."""
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -1541,13 +1542,74 @@ def _dss_layer(counts, T):
     return out
 
 
-def _dss_unsampled_mass(counts, sampled, p_vec, budget):
+@functools.lru_cache(maxsize=4096)
+def _dss_ft_tail(site_max, L_rem, k, p_vec):
+    """P(sum_i Binomial(L_rem * site_max[i], p_i) >= k): snaqcs-susa's
+    ft_continuation_tail (0.8.16). Tuples in, for the cache."""
+    if k <= 0:
+        return 1.0
+    pmf = [1.0]
+    for i, n_i in enumerate(site_max):
+        p_i = p_vec[i] if i < len(p_vec) else 0.0
+        N = L_rem * n_i
+        if N == 0 or p_i <= 0.0:
+            continue
+        if p_i >= 1.0:
+            a = [0.0] * N + [1.0]
+        else:  # log space: comb(N, w) * p**w overflows a float past N ~ 1030
+            lp, lq, lg_n = math.log(p_i), math.log1p(-p_i), math.lgamma(N + 1)
+            a = [
+                math.exp(lg_n - math.lgamma(w + 1) - math.lgamma(N - w + 1) + w * lp + (N - w) * lq)
+                for w in range(N + 1)
+            ]
+        while len(a) > 1 and a[-1] == 0.0:
+            a.pop()
+        conv = [0.0] * (len(pmf) + len(a) - 1)
+        for x, px in enumerate(pmf):
+            for y, ay in enumerate(a):
+                conv[x + y] += px * ay
+        pmf = conv
+    below = sum(pmf[:k])
+    if below <= 0.5:
+        return max(0.0, 1.0 - below)
+    return sum(pmf[k:])
+
+
+def _dss_unexplored_value(result, p_vec):
+    """snaqcs-susa's unexplored_value seam (0.8.16) as ``value(s_path, depth)``.
+
+    An unexplored part at path weight s_path <= t_ft (t_ft >= 1) under a circuit node
+    at ``depth`` (root 1) fails only if the rest of the walk, at most L_max - depth
+    visits of at most the largest node's sites, adds t_ft + 1 - s_path faults; 1
+    otherwise, and always for a result without ``L_max`` (stored before 0.8.16).
+    """
+    t_ft, L_max = int(result["t_ft"]), result.get("L_max")
+    if L_max is None or t_ft == 0:
+        return lambda s_path, depth: 1.0
+    sites, order = result["fault_sites_by_node"], result["partition_order"]
+    site_max = tuple(
+        max((int(s.get(label, 0)) for s in sites.values()), default=0) for label in order
+    )
+    pv = tuple(float(x) for x in p_vec)
+
+    def value(s_path, depth):
+        if s_path > t_ft:
+            return 1.0
+        return _dss_ft_tail(site_max, max(int(L_max) - depth, 0), t_ft + 1 - s_path, pv)
+
+    return value
+
+
+def _dss_unsampled_mass(counts, sampled, p_vec, budget, value=None, cum_above=0, depth=1):
+    """``value(s_path, depth)``, when given, weights each in-budget vector (the FT-aware
+    seam, ``_dss_unexplored_value``); over-budget layers always count in full."""
     S = {tuple(int(x) for x in w) for w in sampled}
     mass = 0.0
     if budget >= 0:
         for w in _dss_up_to(counts, min(budget, sum(counts))):
             if w not in S:
-                mass += _dss_subset_prob(counts, w, p_vec)
+                v = value(cum_above + sum(w), depth) if value else 1.0
+                mass += _dss_subset_prob(counts, w, p_vec) * v
     pmf = [1.0]
     for n_i, p_i in zip(counts, p_vec):
         a = [_dss_binomial(n_i, w, p_i) for w in range(n_i + 1)]
@@ -1600,6 +1662,7 @@ def _dss_fold(result, p_vec, one_attempt):
     repeat_to = start if one_attempt else None
     index = _dss_index(result["subset_rates"])
     terms = []
+    value = _dss_unexplored_value(result, p_vec)
 
     def circuit(key, node, cum_above, mult):
         out = [0.0] * 10
@@ -1615,7 +1678,13 @@ def _dss_fold(result, p_vec, one_attempt):
             for i in (7, 8, 9):
                 out[i] = max(out[i], A * wf[i])
         out[1] += _dss_unsampled_mass(
-            counts, [r["weight"] for r in rows_here], p_vec, t_ft - cum_above
+            counts,
+            [r["weight"] for r in rows_here],
+            p_vec,
+            t_ft - cum_above,
+            value=value,
+            cum_above=cum_above,
+            depth=len(key) + 1,
         )
         return out
 
@@ -1646,7 +1715,10 @@ def _dss_fold(result, p_vec, one_attempt):
                         out[i] = max(out[i], pi[a] * sub[a][i])
             elif c["kind"] == "fail":
                 L = 1.0
-            elif c["kind"] in ("unr", "trunc"):
+            elif c["kind"] == "unr" or (c["kind"] == "trunc" and c["count"] == 0):
+                # FT-aware seam (0.8.16); an observed trunc contradicts t_ft: value 1.
+                X = value(r["path_weight"], len(r["path"]) + 1)
+            elif c["kind"] == "trunc":
                 X = 1.0
             elif c["kind"] == "discard":
                 D = 1.0

@@ -16,6 +16,7 @@ mass to delta and p_upper_certified became p_upper_3sigma.
 """
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -254,3 +255,95 @@ def test_postselected_bracket_matches_server():
     fold, _ = _dss_fold(res, res["p_curve"][0]["p_vec"], one_attempt=False)
     assert fold[8] + fold[9] > 0
     assert _dss_conditioned(fold, discard_masses=False) != _dss_conditioned(fold)
+
+
+# ── FT-aware value of unexplored parts (snaqcs-susa 0.8.16) ─────────────────
+
+
+def _one_row_result(L_max, t_ft=2):
+    # One Python-routed circuit C with 5 sites; its weight-1 subset saw 1000 ok shots.
+    row = {
+        "path": [],
+        "node": "C",
+        "weight": [1],
+        "path_weight": 1,
+        "n": 1000,
+        "fault_free": False,
+        "categories": [
+            {"kind": "ok", "count": 1000, "child": None},
+            {"kind": "unr", "count": 0, "child": None},
+        ],
+    }
+    res = {
+        "fault_sites_by_node": {"C": {"a": 5}},
+        "partition_order": ["a"],
+        "t_ft": t_ft,
+        "subset_rates": [row],
+    }
+    if L_max is not None:
+        res["L_max"] = L_max
+    return res
+
+
+def _binom_tail(N, k, p):
+    return sum(math.comb(N, j) * p**j * (1 - p) ** (N - j) for j in range(k, N + 1))
+
+
+def _A(w, p):
+    return math.comb(5, w) * p**w * (1 - p) ** (5 - w)
+
+
+def test_ft_tail_matches_engine_values():
+    from snaqcs import _dss_ft_tail
+
+    assert _dss_ft_tail((16, 9, 13), 4, 3, (1e-3,) * 3) == pytest.approx(5.13e-4, rel=5e-3)
+    assert _dss_ft_tail((16, 9, 13), 4, 3, (1e-5,) * 3) == pytest.approx(
+        _binom_tail(152, 3, 1e-5), rel=1e-12
+    )
+    assert _dss_ft_tail((16, 9, 13), 4, 0, (1e-3,) * 3) == 1.0
+    assert _dss_ft_tail((16, 9, 13), 0, 1, (1e-3,) * 3) == 0.0
+    assert _dss_ft_tail((16, 9, 13), 2, 2, (1e-3, 0.0, 1e-3)) == pytest.approx(
+        _binom_tail(58, 2, 1e-3), rel=1e-12
+    )
+
+
+def test_ft_tail_survives_large_walks():
+    # comb(N, w) * p**w overflowed a float past N ~ 1030. Equal rates: one binomial.
+    from snaqcs import _dss_ft_tail
+
+    exact = 1 - sum(
+        math.exp(
+            math.lgamma(4951) - math.lgamma(j + 1) - math.lgamma(4951 - j)
+            + j * math.log(1e-3) + (4950 - j) * math.log1p(-1e-3)
+        )
+        for j in range(3)
+    )
+    assert _dss_ft_tail((50,), 99, 3, (1e-3,)) == pytest.approx(exact, rel=1e-9)
+    assert 0.0 < _dss_ft_tail((16, 9, 13), 300, 3, (1e-3,) * 3) < 1.0
+
+
+def test_unr_valued_by_tail_below_t_ft():
+    from snaqcs import _dss_fold
+
+    p = 1e-4
+    fold, _ = _dss_fold(_one_row_result(4), [p], one_attempt=False)
+    v = _binom_tail(15, 2, p)  # s' = 1, t_ft = 2: 2 more faults over 3 visits of 5 sites
+    assert fold[7] == pytest.approx(_A(1, p) * 4.5 / 1000 * v, rel=1e-12)
+    want = (
+        _A(0, p) * _binom_tail(15, 3, p)
+        + _A(2, p) * _binom_tail(15, 1, p)
+        + sum(_A(w, p) for w in range(3, 6))
+    )
+    assert fold[1] == pytest.approx(want, rel=1e-12)
+
+
+def test_result_without_L_max_keeps_the_old_valuation():
+    from snaqcs import _dss_fold
+
+    p = 1e-4
+    fold, _ = _dss_fold(_one_row_result(None), [p], one_attempt=False)
+    assert fold[7] == pytest.approx(_A(1, p) * 4.5 / 1000, rel=1e-12)
+    assert fold[1] == pytest.approx(_A(0, p) + sum(_A(w, p) for w in range(2, 6)), rel=1e-12)
+    # t_ft = 0: value 1 whether L_max is there or not.
+    with_L = _dss_fold(_one_row_result(4, t_ft=0), [p], one_attempt=False)[0]
+    assert with_L == _dss_fold(_one_row_result(None, t_ft=0), [p], one_attempt=False)[0]
