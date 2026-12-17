@@ -322,6 +322,30 @@ def test_ft_tail_survives_large_walks():
     assert 0.0 < _dss_ft_tail((16, 9, 13), 300, 3, (1e-3,) * 3) < 1.0
 
 
+def test_ft_tail_with_the_mean_at_k_and_fast():
+    # k-truncated tail (0.3.9): terms decay slowly around the mean; and large nodes at
+    # large p no longer build every binomial term.
+    import time
+
+    from snaqcs import _dss_ft_tail
+
+    for k in (1, 3, 4):
+        q = k / 4950
+        exact = 1 - sum(
+            math.exp(
+                math.lgamma(4951) - math.lgamma(j + 1) - math.lgamma(4951 - j)
+                + j * math.log(q) + (4950 - j) * math.log1p(-q)
+            )
+            for j in range(k)
+        )
+        assert _dss_ft_tail((50,), 99, k, (q,)) == pytest.approx(exact, rel=1e-10)
+    start = time.perf_counter()
+    for i in range(20):
+        q = 0.05 * (1 + i / 1000)
+        assert _dss_ft_tail.__wrapped__((50, 50, 50), 99, 3, (q, q, q)) == 1.0
+    assert time.perf_counter() - start < 0.2
+
+
 def test_unr_valued_by_tail_below_t_ft():
     from snaqcs import _dss_fold
 

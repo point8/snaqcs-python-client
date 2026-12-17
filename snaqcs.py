@@ -1545,34 +1545,51 @@ def _dss_layer(counts, T):
 @functools.lru_cache(maxsize=4096)
 def _dss_ft_tail(site_max, L_rem, k, p_vec):
     """P(sum_i Binomial(L_rem * site_max[i], p_i) >= k): snaqcs-susa's
-    ft_continuation_tail (0.8.16). Tuples in, for the cache."""
+    ft_continuation_tail (0.8.17). Tuples in, for the cache.
+
+    P(< k) needs only the first k binomial terms; where the tail is the small side
+    it is a positive sum, its cutoff doubled from max(2k + 8, mean + 10 sd) until
+    the last term is below 1e-20 of it (past the mean the terms decay geometrically).
+    """
     if k <= 0:
         return 1.0
-    pmf = [1.0]
-    for i, n_i in enumerate(site_max):
-        p_i = p_vec[i] if i < len(p_vec) else 0.0
-        N = L_rem * n_i
-        if N == 0 or p_i <= 0.0:
-            continue
-        if p_i >= 1.0:
-            a = [0.0] * N + [1.0]
-        else:  # log space: comb(N, w) * p**w overflows a float past N ~ 1030
-            lp, lq, lg_n = math.log(p_i), math.log1p(-p_i), math.lgamma(N + 1)
-            a = [
-                math.exp(lg_n - math.lgamma(w + 1) - math.lgamma(N - w + 1) + w * lp + (N - w) * lq)
-                for w in range(N + 1)
-            ]
-        while len(a) > 1 and a[-1] == 0.0:
-            a.pop()
-        conv = [0.0] * (len(pmf) + len(a) - 1)
-        for x, px in enumerate(pmf):
-            for y, ay in enumerate(a):
-                conv[x + y] += px * ay
-        pmf = conv
-    below = sum(pmf[:k])
+    parts = [(L_rem * n_i, p_vec[i] if i < len(p_vec) else 0.0) for i, n_i in enumerate(site_max)]
+    parts = [(N, p) for N, p in parts if N > 0 and p > 0.0]
+    n_tot = sum(N for N, _ in parts)
+    if k > n_tot:
+        return 0.0
+
+    def head(K):
+        pmf = [1.0]
+        for N, p in parts:
+            length = min(K, N + 1)
+            if p >= 1.0:
+                a = [1.0 if w == N else 0.0 for w in range(length)]
+            else:  # log space: comb(N, w) * p**w overflows a float past N ~ 1030
+                lp, lq, lg_n = math.log(p), math.log1p(-p), math.lgamma(N + 1)
+                a = [
+                    math.exp(lg_n - math.lgamma(w + 1) - math.lgamma(N - w + 1) + w * lp + (N - w) * lq)
+                    for w in range(length)
+                ]
+            conv = [0.0] * min(K, len(pmf) + len(a) - 1)
+            for x, px in enumerate(pmf):
+                for y in range(min(len(a), len(conv) - x)):
+                    conv[x + y] += px * a[y]
+            pmf = conv
+        return pmf
+
+    below = sum(head(k))
     if below <= 0.5:
         return max(0.0, 1.0 - below)
-    return sum(pmf[k:])
+    mean = sum(N * p for N, p in parts)
+    sd = math.sqrt(sum(N * p * (1.0 - p) for N, p in parts))
+    K = min(n_tot + 1, max(2 * k + 8, int(mean + 10.0 * sd) + 2))
+    while True:
+        pmf = head(K)
+        tail = sum(pmf[k:])
+        if K >= n_tot + 1 or pmf[-1] <= 1e-20 * tail:
+            return tail
+        K = min(n_tot + 1, 2 * K)
 
 
 def _dss_unexplored_value(result, p_vec):
